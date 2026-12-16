@@ -1,0 +1,29 @@
+{
+  "name": "hybridsigner-js",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HybridSigner host kit: reference signers, key derivation and tests for every scheme (ECDSA secp256k1, ML-DSA-44/65/87, Falcon-512/1024, HSS, SHRINCS)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:fast": "HYBRIDSIGNER_FAST=1 node --test \"test/*.test.js\"",
+    "test:device": "node --test test/device.test.js",
+    "verify": "node verify.js"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "0.8.0",
+    "@scure/bip32": "^2.5.0",
+    "@scure/bip39": "^2.5.0"
+  },
+  "optionalDependencies": {
+    "@ledgerhq/hw-transport-node-hid": "^6.29.13"
+  },
+  "overrides": {
+    "semver": "^7.8.6"
+  }
+}

@@ -1,0 +1,24 @@
+# Build outputs
+build/
+/bin/
+/debug/
+*.apdu
+
+# Speculos
+main_nvram.bin
+nvram_backups/
+snapshots-tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Node
+node_modules/
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
