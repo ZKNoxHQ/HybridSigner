@@ -10,7 +10,12 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:fast": "HYBRIDSIGNER_FAST=1 node --test \"test/*.test.js\"",
-    "test:device": "node --test test/device.test.js",
+    "test:device": "node --test \"test/device-*.test.js\"",
+    "test:device:common": "node --test test/device-common.test.js",
+    "test:device:mldsa": "node --test test/device-mldsa.test.js",
+    "test:device:falcon": "node --test test/device-falcon.test.js",
+    "test:device:hss": "node --test test/device-hss.test.js",
+    "test:device:shrincs": "node --test test/device-shrincs.test.js",
     "verify": "node verify.js"
   },
   "dependencies": {

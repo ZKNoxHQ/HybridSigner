@@ -45,6 +45,7 @@
 #define HS_PQ_FALCON1024 0x11
 #define HS_PQ_HSS        0x20
 #define HS_PQ_SHRINCS    0x30
+#define HS_PQ_ETHSHRINCS 0x31 /* SHRINCS with Keccak-256 */
 
 /* Classical scheme ids (P1 of HYBRID_SIGN_HASH, P2 of GET_PUBLIC_KEY and
  * ECDSA_SIGN_HASH). */

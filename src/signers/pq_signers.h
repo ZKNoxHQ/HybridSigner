@@ -31,3 +31,4 @@ extern const hs_pq_signer_t HS_SIGNER_FALCON512;
 extern const hs_pq_signer_t HS_SIGNER_FALCON1024;
 extern const hs_pq_signer_t HS_SIGNER_HSS;
 extern const hs_pq_signer_t HS_SIGNER_SHRINCS;
+extern const hs_pq_signer_t HS_SIGNER_ETHSHRINCS; /* with HS_HAVE_SHRINCS */

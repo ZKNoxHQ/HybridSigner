@@ -2,13 +2,16 @@
 // the signer picked by its registry id (lib/schemes.js).
 import { packPath } from '../derive.js';
 import { getScheme } from '../schemes.js';
-import { APP_NAME, ApduError, CHUNK, CLA, INS, KEY_STATE, SW, parse } from './protocol.js';
+import { APP_NAME, AUTO_REVIEW, ApduError, CHUNK, CLA, INS, KEY_STATE, SETTING, SW, parse } from './protocol.js';
 
 
 export class HybridSignerClient {
   /**
    * transport: { exchange(cla, ins, p1, p2, data) -> { data, sw } }
-   * reviewer: async (approve) => void, walks the on-device review (Speculos buttons, mock, person).
+   * reviewer: async (approve, { choice }) => void, walks the on-device review (Speculos buttons, mock, person).
+   * autoReview: test builds only. Before every APDU that opens a review, SET_SETTING tells the
+   * device the answer (approve / reject / approve and "Stateless only"), so the review is
+   * answered at once and nothing is drawn: no reviewer is needed.
    */
   /**
    * errorMs: how long an APDU that may open a review has to answer with an error first
@@ -16,9 +19,10 @@ export class HybridSignerClient {
    * PQ_KEYGEN, which may also compute for a while before answering without a review.
    * The mock device answers synchronously, so 0 works there.
    */
-  constructor(transport, { reviewer = null, errorMs = 300, keygenMs = 2500 } = {}) {
+  constructor(transport, { reviewer = null, autoReview = false, errorMs = 300, keygenMs = 2500 } = {}) {
     this.t = transport;
     this.reviewer = reviewer;
+    this.autoReview = autoReview;
     this.errorMs = errorMs;
     this.keygenMs = keygenMs;
   }
@@ -37,11 +41,18 @@ export class HybridSignerClient {
     return r.data;
   }
 
+  /** autoReview: tell the device how to answer the review the next APDU opens. */
+  async #preset(approve, { choice = 'stateful' } = {}) {
+    if (!this.autoReview) return;
+    await this.setAutoReview(!approve ? AUTO_REVIEW.REJECT : choice === 'stateless' ? AUTO_REVIEW.APPROVE_STATELESS : AUTO_REVIEW.APPROVE);
+  }
+
   /** An APDU that opens a review: the reviewer acts while it is pending. */
   async sendReviewed(ins, p1, p2, data, approve) {
+    await this.#preset(approve);
     const pending = this.raw(ins, p1, p2, data);
     // errors (B00A, 6A88, ...) come back before any review opens
-    const early = await this.#first(pending, this.errorMs);
+    const early = this.autoReview ? await pending : await this.#first(pending, this.errorMs);
     if (!early && this.reviewer) await this.reviewer(approve);
     const r = early ?? (await pending);
     if (r.sw !== SW.OK) throw new ApduError(ins, r.sw);
@@ -53,7 +64,15 @@ export class HybridSignerClient {
    * within a grace period, a review is on screen. Returns { data, reviewed }.
    */
   async sendMaybeReviewed(ins, p1, p2, data, approve, reviewOpts) {
+    await this.#preset(approve, reviewOpts);
     const pending = this.raw(ins, p1, p2, data);
+    if (this.autoReview) {
+      // answered at once either way: an approved review answers 9000 with no data,
+      // a keygen that needed none answers with its result
+      const r = await pending;
+      if (r.sw !== SW.OK) throw new ApduError(ins, r.sw);
+      return { data: r.data, reviewed: r.data.length === 0 };
+    }
     const first = await this.#first(pending, this.keygenMs);
     let r = first;
     let reviewed = false;
@@ -162,8 +181,17 @@ export class HybridSignerClient {
     return this.#signFlow(INS.HYBRID_SIGN_HASH, getScheme(classicalId).wire.code, getScheme(schemeId).wire.code, path, hash, options);
   }
 
-  /** Test builds only. */
+  /** Test builds only: SET_SETTING. */
+  async setSetting(id, value) {
+    await this.send(INS.SET_SETTING, id, value);
+  }
+
   async setBlindSigning(on) {
-    await this.send(INS.SET_SETTING, 0, on ? 1 : 0);
+    await this.setSetting(SETTING.BLIND_SIGNING, on ? 1 : 0);
+  }
+
+  /** Test builds only: AUTO_REVIEW.* (OFF shows the reviews again). */
+  async setAutoReview(mode) {
+    await this.setSetting(SETTING.AUTO_REVIEW, mode);
   }
 }

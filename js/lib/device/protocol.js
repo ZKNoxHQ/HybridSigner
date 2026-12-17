@@ -7,7 +7,7 @@ export const INS = {
   GET_VERSION: 0x03,
   GET_APP_NAME: 0x04,
   GET_PUBLIC_KEY: 0x05, // P1 0 silent / 1 show address, P2 EC id
-  SET_SETTING: 0x0d, // test builds only: P1 setting (0 = blind signing), P2 value
+  SET_SETTING: 0x0d, // test builds only: P1 setting (SETTING.*), P2 value
   PQ_KEYGEN: 0x11, // P2 PQ id, data path || params
   GET_SIG_CHUNK: 0x12, // P1 chunk index (x 255), P2 length
   GET_PK_CHUNK: 0x13,
@@ -42,6 +42,10 @@ export const FLAGS = { STATEFUL: 0x01, NVM_KEY: 0x02, STATELESS_MODE: 0x04, EXHA
 export const KEY_STATE = { NONE: 0, READY: 1, BUILDING: 2 };
 export const SIGN_OPTS = { SHRINCS_STATELESS: 0x01 };
 export const HSS_PARAMS = { KEEP: 0x00, TEST: 0x01, REPLACE: 0xa5 };
+// SET_SETTING (test builds only): P1 = the setting, P2 = its value
+export const SETTING = { BLIND_SIGNING: 0x00, AUTO_REVIEW: 0x01 };
+// AUTO_REVIEW values: the reviews are answered at once, nothing is drawn (RAM, off when the app restarts)
+export const AUTO_REVIEW = { OFF: 0x00, APPROVE: 0x01, REJECT: 0x02, APPROVE_STATELESS: 0x03 };
 export const CHUNK = 255;
 export const APP_NAME = 'HybridSigner';
 

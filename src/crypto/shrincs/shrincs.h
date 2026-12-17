@@ -1,11 +1,11 @@
-/* SHRINCS signer core (draft BIP-363 "SHRINCS", shrincs-bip v0.2.0 as verified
+/* SHRINCS / ETHSHRINCS signer core (draft BIP-363 "SHRINCS", shrincs-bip v0.2.0 as verified
  * by ZKNoxHQ/ethshrincs): key generation, stateful (FXMSS / WOTS+C) and
  * stateless (SLH-DSA n=16, k=10, a=13, d=5, h'=9, w=16) signing.
  * Portable C99, no allocation, bounded stack (no recursion). */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include "sh_sha256.h"
+#include "sh_hash.h"
 
 #define SHRINCS_PK_SIZE 48
 #define SHRINCS_SL_SIG_SIZE 5777
@@ -29,11 +29,15 @@ typedef struct {
     uint8_t sf_root[16];
     uint8_t shape;
     uint8_t depth;
-    sh_sha256_t mid; /* SHA-256 state after pk_seed || 0^48 (first block of every tweaked hash) */
+    uint8_t alg;     /* SH_ALG_SHA256 (SHRINCS) or SH_ALG_KECCAK (ETHSHRINCS) */
+    sh_hash_t mid;   /* hash state after the tweaked-hash prefix: pk_seed || 0^48 (SHA-256), pk_seed (Keccak) */
 } shrincs_key_t;
 
 /* seed = sk_seed || sk_prf || pk_seed. Returns 0 on a structure the signer does not support. */
 int shrincs_key_init(shrincs_key_t *k, const uint8_t seed[48], uint8_t shape, uint8_t depth);
+/* Same with the hash: SH_ALG_SHA256 (SHRINCS) or SH_ALG_KECCAK (ETHSHRINCS: every SHA-256 replaced by
+ * Keccak-256, no 48-byte pad in the tweaked hash, HMAC-Keccak-256 with its 136-byte block). */
+int shrincs_key_init_alg(shrincs_key_t *k, const uint8_t seed[48], uint8_t shape, uint8_t depth, uint8_t alg);
 /* Expensive parts of key generation (sl_root: 512 WOTS-TW keys, ~287k hashes). */
 void shrincs_compute_sl_root(shrincs_key_t *k);
 void shrincs_compute_sf_root(shrincs_key_t *k);

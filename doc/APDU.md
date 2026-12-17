@@ -18,6 +18,7 @@ A *path* is always encoded as `len (1) || len × u32 BE`, with `1 ≤ len ≤ 10
 | PQ `0x11` | Falcon-1024 | stateless, key cached in NVM | 2048 | 2088 |
 | PQ `0x20` | HSS / LMS (SHA-256/192, 2 levels) | stateful, device key | 52 | 5212 |
 | PQ `0x30` | SHRINCS | stateful + stateless fallback | 48 | 5777 |
+| PQ `0x31` | ETHSHRINCS (SHRINCS with Keccak-256) | stateful + stateless fallback | 48 | 5777 |
 
 `LIST_SIGNERS` returns what a given build actually contains: a build may leave
 signers out (Makefile `HS_SIGNERS`), and an id the build lacks answers `B00C`.
@@ -32,6 +33,9 @@ signers out (Makefile `HS_SIGNERS`), and an id the build lacks answers `B00C`.
   therefore gets an independent key on the same path. ML-DSA uses the seed as
   the FIPS 204 `ξ`; Falcon uses it as the keygen seed (ZKNOX-HW-FALCON
   derivation); SHRINCS expands it to 48 bytes as in ZKNOX shrincs-bip.
+  ETHSHRINCS uses the same SLIP-10 node (`"SHRINCS seed"`) but the label
+  `"ZKNOX-ETHSHRINCS"` instead of `"ZKNOX-SHRINCS"` in that expansion, so the
+  two schemes never share a key, even on the same path.
 * **HSS**: one random key per device, drawn from the TRNG and kept in
   App Storage (survives app updates). The path is required on the wire but
   ignored. It is not recoverable from the seed phrase.
@@ -43,6 +47,12 @@ signers out (Makefile `HS_SIGNERS`), and an id the build lacks answers `B00C`.
 * HSS: RFC 8554 HSS signature (`Nspk || signed pk || LMS sig`), pk = `L || LMS pk`.
 * SHRINCS: shrincs-bip format; stateful sigs are 548 + 16 per level, the
   stateless fallback is 5777 bytes.
+* ETHSHRINCS: same format and sizes, every SHA-256 replaced by Keccak-256
+  (tweaked hash `Keccak-256(pk_seed || ADRS || M)[:16]` without the 48-byte
+  pad, HMAC-Keccak-256): the scheme of `ZKNOX_ethshrincs.sol`
+  (ZKNoxHQ/ethshrincs 0.3.0), about 2.5 times cheaper to verify on the EVM.
+  Same params, options and flow as SHRINCS. Its keys share the SHRINCS slots
+  (`HS_SHRINCS_SLOTS`); a slot records its hash and belongs to one scheme.
 
 ## Flow
 
@@ -68,7 +78,7 @@ produces an output.
 | `03` | GET_VERSION | 0 | 0 |
 | `04` | GET_APP_NAME | 0 | 0 |
 | `05` | GET_PUBLIC_KEY | 0 silent / 1 show address | EC id |
-| `0D` | SET_SETTING (test builds only) | setting (0 = blind signing) | value 0/1 |
+| `0D` | SET_SETTING (test builds only) | setting (0 = blind signing, 1 = auto review) | value: blind signing 0/1; auto review 0 off, 1 approve, 2 reject, 3 approve + "Stateless only" |
 | `11` | PQ_KEYGEN | 0 | PQ id |
 | `12` | GET_SIG_CHUNK | chunk index | length |
 | `13` | GET_PK_CHUNK | chunk index | length |
