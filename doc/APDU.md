@@ -78,7 +78,7 @@ produces an output.
 | `03` | GET_VERSION | 0 | 0 |
 | `04` | GET_APP_NAME | 0 | 0 |
 | `05` | GET_PUBLIC_KEY | 0 silent / 1 show address | EC id |
-| `0D` | SET_SETTING (test builds only) | setting (0 = blind signing) | value 0/1 |
+| `0D` | SET_SETTING (test builds only) | setting (0 = blind signing, 1 = auto review) | value: blind signing 0/1; auto review 0 off, 1 approve, 2 reject, 3 approve + "Stateless only" |
 | `11` | PQ_KEYGEN | 0 | PQ id |
 | `12` | GET_SIG_CHUNK | chunk index | length |
 | `13` | GET_PK_CHUNK | chunk index | length |

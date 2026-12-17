@@ -55,23 +55,37 @@ HSS_PYTHON=<python with pyhsslms> SHRINCS_HOST=<ledger-shrincs tools/host/shrinc
 | `hss.test.js` | byte-identical to the device core (`hss_core.c` compiled on the host, q = 0, 1, 31, 32, 33, 1023), pyhsslms, index never reused, exhaustion at 1024, a failed signature still burns its index, every field tampered, splicing |
 | `shrincs.test.js` | byte-identical to shrincs-bip @ 0870b89 (both shapes, context, stateless) and to the device core, counter rules, fallback to stateless, structures refused, tampering |
 | `switching.test.js` | registry and wire codes, switching on one signer, cross-scheme rejection, hybrid ECDSA + every PQ scheme, counters survive switches, a new curve (P-521 example) registered as classical 0x01 |
-| `device.test.js` | doc/APDU.md end to end: LIST_SIGNERS sizes and flags; Blind signing off → B00A; ECDSA = BIP32 and RFC 6979 bytes; ML-DSA keys = host; Falcon cache (6A88 before keygen, one key per variant); HSS test key = host and 34 signatures byte-equal to the host across the tree renewal; SHRINCS slot = reference, stateful leaves byte-equal, forced stateless, fallback, stateless-only slot, 6A84 when the 4 slots are full; hybrid ECDSA + every PQ signer; reject → 6985 with no leaf spent; two-phase RUN and the shared output buffer; malformed APDUs; switching on the device |
+| `device-common.test.js` | doc/APDU.md end to end, whatever the signer: LIST_SIGNERS sizes and flags; Blind signing off → B00A; ECDSA = BIP32 and RFC 6979 bytes; two-phase RUN and the shared output buffer; the review lock; malformed APDUs (SET_SETTING included); switching signers on the device |
+| `device-mldsa.test.js` | ML-DSA-44/65/87 keys = host derivation (hardened twin of a mixed path); the signing tests |
+| `device-falcon.test.js` | Falcon-512/1024: 6A88 before keygen, one cached key per variant, eviction by another path; the signing tests |
+| `device-hss.test.js` | HSS test key = host; 34 signatures byte-equal to the host across the tree renewal; replace needs approval; exhaustion at 1024 (mock); the signing tests |
+| `device-shrincs.test.js` | SHRINCS slot = reference; stateful leaves byte-equal, forced stateless, fallback; stateless-only slot, 6A84 when the 4 slots are full (`HYBRIDSIGNER_SLOW=1`); the signing tests |
 | `cli.test.js` | `verify.js` on hybrid bundles of every scheme |
 
-`device.test.js` runs against `lib/device/mock.js` (a software HybridSigner speaking the protocol) by default, and
-against the app (last run: HybridSigner TEST_INS ELF with the audit fixes, Nano S+, Speculos 0.27.8: 33 pass, 0 fail, 2 skipped by design,
-about 6 min):
+The signing tests every PQ family runs (`test/device-setup.js`): an approved signature verifies under the device key
+and only under it, hybrid ECDSA + PQ over one hash in one review, a rejected review answers 6985 and spends nothing.
+
+The device files run against `lib/device/mock.js` (a software HybridSigner speaking the protocol) by default, and
+against the app, all of them or one family at a time:
 
 ```sh
 speculos --model nanosp --display headless --api-port 5000 --apdu-port 9999 \
   --seed "yellow yellow yellow yellow yellow yellow yellow yellow yellow yellow yellow yellow" build/nanos2/bin/app.elf &
 HYBRIDSIGNER_SPECULOS=127.0.0.1:9999 HYBRIDSIGNER_SPECULOS_API=http://127.0.0.1:5000 HYBRIDSIGNER_SLOW=1 npm run test:device
-HYBRIDSIGNER_HID=1 npm run test:device     # a real device (TEST_INS build), you approve / reject when asked
+HYBRIDSIGNER_HID=1 npm run test:device             # a real device (TEST_INS build), you approve / reject when asked
+HYBRIDSIGNER_HID=1 npm run test:device:mldsa       # one family: common, mldsa, falcon, hss, shrincs
+HYBRIDSIGNER_HID=1 HYBRIDSIGNER_AUTO=1 npm run test:device   # unattended: the device answers its own reviews
 ```
 
+`HYBRIDSIGNER_AUTO=1` needs a test build (`DEBUG=1` or `TEST_INS=1`): before every APDU that opens a review, the
+client sends `SET_SETTING 01` with the answer the test needs (approve, reject, approve with "Stateless only"), the
+device answers at once and draws nothing. Production builds have no such instruction (6D00). Works on Speculos and
+on the mock too.
+
 Skipped on Speculos by design: the review-lock check (the TCP transport answers in order, so a second APDU cannot be
-sent while one waits; checked on the mock) and HSS exhaustion (about 1000 signatures; checked on the mock).
-`HYBRIDSIGNER_SLOW=1` adds the SHRINCS slot test (three keygens on the device).
+sent while one waits; checked on the mock, not in auto mode) and HSS exhaustion (about 1000 signatures; checked on
+the mock). `HYBRIDSIGNER_SLOW=1` adds the SHRINCS slot test (three keygens on the device). The SHRINCS test slot
+keeps its counter across app updates: once its 4 leaves are spent, its signatures are the slow stateless ones.
 
 ## Fixtures and tools
 

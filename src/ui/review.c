@@ -22,6 +22,7 @@
 #include "common.h"
 #include "get_public_key.h"
 #include "hybrid_sign_userop.h"
+#include "test_settings.h"
 
 #define UINT256_DEC_DIGITS 78
 #define ADDRESS_HEX_LEN    (2 + 20 * 2 + 1)
@@ -111,6 +112,16 @@ static void add(size_t *n, const char *item, const char *value) {
 
 static void reset_ui(void) {
     explicit_bzero(&g_ui, sizeof(g_ui));
+}
+
+/* Test builds with auto review on (SET_SETTING 01): the answer the user would
+ * give, taken without drawing anything. *approved is set; returns false when
+ * the review must be shown. Production builds: always false. */
+static bool auto_review(bool *approved) {
+    uint8_t mode = hs_test_auto_review();
+    if (mode == HS_AUTO_REVIEW_OFF) return false;
+    *approved = mode != HS_AUTO_REVIEW_REJECT;
+    return true;
 }
 
 /* ---------------------------------------------------------------- signature */
@@ -220,6 +231,13 @@ int ui_review_sign(void) {
 #else
     const char *finish = NULL;
 #endif
+    bool approved;
+    if (auto_review(&approved)) {
+        // test builds only: answered as the user would, nothing drawn
+        hs_review_choice(approved);
+        reset_ui();
+        return 0;
+    }
     if (blind) {
         nbgl_useCaseReviewBlindSigning(TYPE_TRANSACTION, &g_ui.list, &ICON_APP, g_ui.title, NULL,
                                        finish, NULL, sign_choice);
@@ -241,25 +259,34 @@ static void keygen_finish(bool approved) {
     }
 }
 
+/* "Stateless only": the slot is created without one-time signatures. */
+static void make_stateless_only(void) {
+    hs_keygen_req_t *r = &G_context.keygen;
+    r->start = 0xFFFFFFFFu;
+    if (r->params_len >= 6) memset(r->params + 2, 0xFF, 4);
+}
+
 /* confirm = "Stateless only", the safe answer and the prominent button */
 static void stateful_choice(bool stateless_only) {
-    hs_keygen_req_t *r = &G_context.keygen;
     if (G_context.state != STATE_REVIEW) return;
-    if (stateless_only) {
-        r->start = 0xFFFFFFFFu;
-        if (r->params_len >= 6) memset(r->params + 2, 0xFF, 4);
-    }
+    if (stateless_only) make_stateless_only();
     keygen_finish(true);
 }
 
-static void keygen_choice(bool approved) {
+/* The one-time-signature question is asked for a derived stateful key the host
+ * wants to start below its capacity. */
+static bool asks_stateful_choice(void) {
     const hs_keygen_req_t *r = &G_context.keygen;
     const hs_pq_signer_t *pq = G_context.pq;
+    return pq != NULL && !(pq->flags & HS_F_DEVICE_KEY) && r->start < r->capacity;
+}
+
+static void keygen_choice(bool approved) {
     // A derived stateful key may have signed before (another device, a lost
     // storage): one-time signatures only when the user says it is brand-new,
     // not because the host asked for a start counter.
-    if (approved && G_context.state == STATE_REVIEW && pq != NULL &&
-        !(pq->flags & HS_F_DEVICE_KEY) && r->start < r->capacity) {
+    if (approved && G_context.state == STATE_REVIEW && asks_stateful_choice()) {
+        const hs_keygen_req_t *r = &G_context.keygen;
         snprintf(g_ui.finish,
                  sizeof(g_ui.finish),
                  "Allow one-time sigs from #%u?",
@@ -307,6 +334,18 @@ int ui_review_keygen(void) {
     g_ui.list.nbPairs = (uint8_t) n;
     g_ui.list.wrapping = true;
     snprintf(g_ui.title, sizeof(g_ui.title), "Create %s key", HS_NAME(pq));
+    bool approved;
+    if (auto_review(&approved)) {
+        // test builds only: "Create key?" then the one-time-signature choice,
+        // answered as the user would, nothing drawn
+        if (approved && asks_stateful_choice() &&
+            hs_test_auto_review() == HS_AUTO_REVIEW_STATELESS) {
+            make_stateless_only();
+        }
+        hs_review_choice(approved);
+        reset_ui();
+        return 0;
+    }
     // the one rule of a stateful key: never sign twice with a leaf
     nbgl_useCaseReview(TYPE_OPERATION,
                        &g_ui.list,
@@ -346,6 +385,14 @@ int ui_review_address(void) {
         snprintf(g_ui.title, sizeof(g_ui.title), "Verify address");
     } else {
         return refuse();
+    }
+    bool approved;
+    if (auto_review(&approved)) {
+        // test builds only: answered as the user would, nothing drawn
+        int ret = approved ? hs_send_pubkey() : io_send_sw(SWO_CONDITIONS_NOT_SATISFIED);
+        hs_context_reset();
+        reset_ui();
+        return ret;
     }
     nbgl_useCaseAddressReview(g_ui.to, NULL, &ICON_APP, g_ui.title, NULL, address_choice);
     return 0;

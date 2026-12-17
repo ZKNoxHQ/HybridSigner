@@ -102,5 +102,7 @@ Speculos): see [js/README.md](js/README.md).
 cd js && npm ci && npm test                       # host + mock device
 ```
 
-`TEST_INS=1` adds a blind-signing setting APDU and a deterministic HSS test
+`TEST_INS=1` (implied by `DEBUG=1`) adds the `SET_SETTING` APDU (blind
+signing without the Settings UI; "auto review", where the device answers its
+own review screens so the tests run unattended) and a deterministic HSS test
 key; never ship it. Host verifiers for Falcon and HSS are in `tools/speculos/`.

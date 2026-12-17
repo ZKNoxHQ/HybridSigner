@@ -8,7 +8,7 @@ import { getScheme, schemeByWire } from '../schemes.js';
 import { bip32Secp256k1 } from '../derive.js';
 import * as HSS from '../signers/hss.js';
 import * as SHRINCS from '../signers/shrincs.js';
-import { APP_NAME, CHUNK, CLA, FLAGS, HSS_PARAMS, INS, KEY_STATE, SIGN_OPTS, SW } from './protocol.js';
+import { APP_NAME, AUTO_REVIEW, CHUNK, CLA, FLAGS, HSS_PARAMS, INS, KEY_STATE, SETTING, SIGN_OPTS, SW } from './protocol.js';
 
 const u16 = (v) => [(v >> 8) & 0xff, v & 0xff];
 const u32 = (v) => [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
@@ -33,6 +33,7 @@ export class MockHybridSigner {
   constructor({ seed, blindSigning = false } = {}) {
     this.seed = seed;
     this.blindSigning = blindSigning;
+    this.autoReview = AUTO_REVIEW.OFF; // SET_SETTING 01: reviews answered at once, nothing on screen
     this.review = null; // { resolve, request } while the review is on screen
     this.approved = null; // the approved request, valid for the next APDU only (RUN)
     this.out = null; // { kind: 'pk' | 'sig', buf }
@@ -47,12 +48,17 @@ export class MockHybridSigner {
     if (!this.review) throw new Error('no review open');
     const { resolve, request } = this.review;
     this.review = null;
+    resolve(this.decide(request, approve, choice));
+  }
+
+  /** The user's answer to a review: 9000 (RUN may follow) or 6985. */
+  decide(request, approve, choice) {
     // SHRINCS stateful slot: the device asks "Allow, key is new" or "Stateless only"
     if (approve && request.kind === 'keygen' && request.s.id === 'shrincs' && choice === 'stateless') {
       request.params = { ...request.params, start: 0xffffffff };
     }
     if (approve) this.approved = request;
-    resolve({ data: new Uint8Array(0), sw: approve ? SW.OK : SW.REJECTED });
+    return { data: new Uint8Array(0), sw: approve ? SW.OK : SW.REJECTED };
   }
 
   async exchange(cla, ins, p1, p2, data = new Uint8Array(0)) {
@@ -70,6 +76,11 @@ export class MockHybridSigner {
   }
 
   openReview(request) {
+    if (this.autoReview !== AUTO_REVIEW.OFF) {
+      // test builds: answered as the user would, nothing drawn
+      const approve = this.autoReview !== AUTO_REVIEW.REJECT;
+      return Promise.resolve(this.decide(request, approve, this.autoReview === AUTO_REVIEW.APPROVE_STATELESS ? 'stateless' : 'stateful'));
+    }
     return new Promise((resolve) => { this.review = { resolve, request }; });
   }
 
@@ -208,8 +219,9 @@ export class MockHybridSigner {
       case INS.GET_VERSION:
         return [0, 1, 0];
       case INS.SET_SETTING:
-        if (p1 !== 0 || p2 > 1) throw fail(SW.WRONG_P1P2);
-        this.blindSigning = p2 === 1;
+        if (p1 === SETTING.BLIND_SIGNING && p2 <= 1) this.blindSigning = p2 === 1;
+        else if (p1 === SETTING.AUTO_REVIEW && p2 <= AUTO_REVIEW.APPROVE_STATELESS) this.autoReview = p2;
+        else throw fail(SW.WRONG_P1P2);
         return [];
       case INS.LIST_SIGNERS: {
         const pq = [0x00, 0x01, 0x02, 0x10, 0x11, 0x20, 0x30].map((c) => schemeByWire('pq', c));

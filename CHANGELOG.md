@@ -11,6 +11,14 @@
   `ZKNOX-ETHSHRINCS`. A slot records its hash in a former padding byte (0 =
   SHA-256 for every existing slot): the storage layout and version do not
   change, existing SHRINCS keys are kept.
+- Test builds (`TEST_INS=1`, implied by `DEBUG=1`): `SET_SETTING 01` "auto
+  review". The signature, key-creation and address reviews are answered at
+  once with the chosen answer (approve, reject, approve with "Stateless only")
+  and nothing is drawn, so the device tests run unattended on a real device or
+  on Speculos (`HYBRIDSIGNER_AUTO=1`). A RAM flag, off when the app restarts;
+  compiled out of production builds with the rest of `SET_SETTING`.
+- JS device tests split by signer family: `device-common`, `device-mldsa`,
+  `device-falcon`, `device-hss`, `device-shrincs` (`npm run test:device:<family>`).
 
 ## [0.1.0] - unreleased
 

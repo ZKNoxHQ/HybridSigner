@@ -50,9 +50,22 @@ export class SpeculosTransport {
 
 export class HidTransport {
   static async open() {
-    const mod = await import('@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid.js');
+    // No `.js` here: since 6.33 the package's exports map ("./lib/*": "./lib/*.js") appends it,
+    // so an explicit extension resolves to `TransportNodeHid.js.js`. The CJS build is used on
+    // purpose: the ESM one (lib-es) has extensionless relative imports Node cannot resolve.
+    const mod = await import('@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid');
+    const Transport = mod.default.default ?? mod.default;
+    // create() waits forever when nothing is listed; fail fast instead. On Linux the library
+    // only accepts USB interface 0, which disappears when a libusb tool (e.g. the app loader in
+    // the Ledger Docker container) detaches usbhid from it: replug the device to get it back.
+    if ((await Transport.list()).length === 0) {
+      throw new Error(
+        'No Ledger HID device found. Plug it in and open the app; if it is plugged in, unplug and replug it ' +
+          '(the usbhid driver may have been detached from USB interface 0 by the app loader).',
+      );
+    }
     const t = new HidTransport();
-    t.t = await (mod.default.default ?? mod.default).create();
+    t.t = await Transport.create();
     return t;
   }
   async exchange(cla, ins, p1, p2, data = new Uint8Array(0)) {
