@@ -56,13 +56,13 @@ static void tick(void) {
     if ((++g_hash_count & 0x1FFF) == 0 && shrincs_progress_hook) shrincs_progress_hook();
 }
 
-/* SHA-256(pk_seed || 0^48 || a || m)[:16], from the cached first-block state. */
+/* SHA-256(pk_seed || 0^48 || a || m)[:16] or Keccak-256(pk_seed || a || m)[:16], from the cached state after the prefix. */
 static void th(const shrincs_key_t *k, const uint8_t a[22], const uint8_t *m, size_t mlen, uint8_t out[16]) {
-    sh_sha256_t s = k->mid;
+    sh_hash_t s = k->mid;
     uint8_t d[32];
-    sh_sha256_update(&s, a, 22);
-    sh_sha256_update(&s, m, mlen);
-    sh_sha256_final(&s, d);
+    sh_hash_update(&s, a, 22);
+    sh_hash_update(&s, m, mlen);
+    sh_hash_final(&s, d);
     memcpy(out, d, 16);
     // a PRF call leaves sk_seed in the block buffer and a chain start in d
     wipe(&s, sizeof(s));
@@ -89,7 +89,11 @@ static void base_2b(const uint8_t *x, size_t xlen, unsigned b, unsigned out_len,
 
 /* ---- key ------------------------------------------------------------------------------------------ */
 int shrincs_key_init(shrincs_key_t *k, const uint8_t seed[48], uint8_t shape, uint8_t depth) {
-    if (depth == 0) return 0;
+    return shrincs_key_init_alg(k, seed, shape, depth, SH_ALG_SHA256);
+}
+
+int shrincs_key_init_alg(shrincs_key_t *k, const uint8_t seed[48], uint8_t shape, uint8_t depth, uint8_t alg) {
+    if (depth == 0 || (alg != SH_ALG_SHA256 && alg != SH_ALG_KECCAK)) return 0;
     if (shape == SHRINCS_SHAPE_UNBALANCED) {
         if (depth > SHRINCS_UXMSS_MAX_DEPTH) return 0;
     } else if (shape == SHRINCS_SHAPE_BALANCED) {
@@ -104,10 +108,12 @@ int shrincs_key_init(shrincs_key_t *k, const uint8_t seed[48], uint8_t shape, ui
     memcpy(k->pk_seed, seed + 32, 16);
     k->shape = shape;
     k->depth = depth;
+    k->alg = alg;
     memset(first, 0, 64);
     memcpy(first, k->pk_seed, 16);
-    sh_sha256_init(&k->mid);
-    sh_sha256_update(&k->mid, first, 64);
+    sh_hash_init(&k->mid, alg);
+    /* SHA-256: pk_seed || 0^48 fills the first block; Keccak: pk_seed alone (no pad) */
+    sh_hash_update(&k->mid, first, alg == SH_ALG_KECCAK ? 16 : 64);
     return 1;
 }
 
@@ -170,15 +176,15 @@ static void wc_chain(const shrincs_key_t *k, uint8_t height, uint64_t index, uin
 
 static void wc_pk(const shrincs_key_t *k, uint8_t height, uint64_t index, uint8_t out[16]) {
     uint8_t a[22], tip[16], d[32];
-    sh_sha256_t s = k->mid;
+    sh_hash_t s = k->mid;
     adrs(a, height, index, SF_WOTS_C_PK, 0, 0, 0);
-    sh_sha256_update(&s, a, 22);
+    sh_hash_update(&s, a, 22);
     for (uint32_t i = 0; i < WC_CHAINS; i++) {
         wc_sk(k, height, index, i, tip);
         wc_chain(k, height, index, i, 0, 15, tip);
-        sh_sha256_update(&s, tip, 16);
+        sh_hash_update(&s, tip, 16);
     }
-    sh_sha256_final(&s, d);
+    sh_hash_final(&s, d);
     memcpy(out, d, 16);
     tick();
 }
@@ -274,15 +280,15 @@ static void wt_chain(const shrincs_key_t *k, uint8_t layer, uint64_t tree, uint3
 static void xmss_leaf(const shrincs_key_t *k, const void *arg, uint32_t kp, uint8_t out[16]) {
     const xmss_arg_t *x = (const xmss_arg_t *) arg;
     uint8_t a[22], tip[16], d[32];
-    sh_sha256_t s = k->mid;
+    sh_hash_t s = k->mid;
     adrs(a, x->layer, x->tree, SL_WOTS_TW_PK, kp, 0, 0);
-    sh_sha256_update(&s, a, 22);
+    sh_hash_update(&s, a, 22);
     for (uint32_t i = 0; i < WT_CHAINS; i++) {
         wt_sk(k, x->layer, x->tree, kp, i, tip);
         wt_chain(k, x->layer, x->tree, kp, i, 0, 15, tip);
-        sh_sha256_update(&s, tip, 16);
+        sh_hash_update(&s, tip, 16);
     }
-    sh_sha256_final(&s, d);
+    sh_hash_final(&s, d);
     memcpy(out, d, 16);
     tick();
 }
@@ -360,48 +366,49 @@ size_t shrincs_sign_sl(const shrincs_key_t *k, const uint8_t *msg, size_t mlen, 
     if (ctxlen > 255) return 0;
     uint8_t pre[2] = {0, (uint8_t) ctxlen};
     uint8_t R[16], inner[32], digest[32], zero4[4] = {0, 0, 0, 0};
-    sh_sha256_t s;
+    sh_hash_t s;
     /* contextualized message M' = 0 || len(ctx) || ctx || sf_root || msg */
     /* R = HMAC(sk_prf, opt_rand || M')[:16] */
     {
-        uint8_t pad[64], ih[32];
-        memset(pad, 0, 64);
+        const size_t B = sh_hash_block(k->alg);
+        uint8_t pad[136], ih[32];
+        memset(pad, 0, sizeof(pad));
         memcpy(pad, k->sk_prf, 16);
-        for (int i = 0; i < 64; i++) pad[i] ^= 0x36;
-        sh_sha256_init(&s);
-        sh_sha256_update(&s, pad, 64);
-        sh_sha256_update(&s, opt_rand ? opt_rand : k->pk_seed, 16);
-        sh_sha256_update(&s, pre, 2);
-        sh_sha256_update(&s, ctx, ctxlen);
-        sh_sha256_update(&s, k->sf_root, 16);
-        sh_sha256_update(&s, msg, mlen);
-        sh_sha256_final(&s, ih);
-        for (int i = 0; i < 64; i++) pad[i] ^= 0x36 ^ 0x5C;
-        sh_sha256_init(&s);
-        sh_sha256_update(&s, pad, 64);
-        sh_sha256_update(&s, ih, 32);
-        sh_sha256_final(&s, ih);
+        for (size_t i = 0; i < B; i++) pad[i] ^= 0x36;
+        sh_hash_init(&s, k->alg);
+        sh_hash_update(&s, pad, B);
+        sh_hash_update(&s, opt_rand ? opt_rand : k->pk_seed, 16);
+        sh_hash_update(&s, pre, 2);
+        sh_hash_update(&s, ctx, ctxlen);
+        sh_hash_update(&s, k->sf_root, 16);
+        sh_hash_update(&s, msg, mlen);
+        sh_hash_final(&s, ih);
+        for (size_t i = 0; i < B; i++) pad[i] ^= 0x36 ^ 0x5C;
+        sh_hash_init(&s, k->alg);
+        sh_hash_update(&s, pad, B);
+        sh_hash_update(&s, ih, 32);
+        sh_hash_final(&s, ih);
         memcpy(R, ih, 16);
         wipe(pad, sizeof(pad));
         wipe(ih, sizeof(ih));
         wipe(&s, sizeof(s));
     }
-    /* H_msg_sl = SHA256(R || pk_seed || SHA256(R || pk_seed || sl_root || M') || 0^4) */
-    sh_sha256_init(&s);
-    sh_sha256_update(&s, R, 16);
-    sh_sha256_update(&s, k->pk_seed, 16);
-    sh_sha256_update(&s, k->sl_root, 16);
-    sh_sha256_update(&s, pre, 2);
-    sh_sha256_update(&s, ctx, ctxlen);
-    sh_sha256_update(&s, k->sf_root, 16);
-    sh_sha256_update(&s, msg, mlen);
-    sh_sha256_final(&s, inner);
-    sh_sha256_init(&s);
-    sh_sha256_update(&s, R, 16);
-    sh_sha256_update(&s, k->pk_seed, 16);
-    sh_sha256_update(&s, inner, 32);
-    sh_sha256_update(&s, zero4, 4);
-    sh_sha256_final(&s, digest);
+    /* H_msg_sl = H(R || pk_seed || SHA256(R || pk_seed || sl_root || M') || 0^4) */
+    sh_hash_init(&s, k->alg);
+    sh_hash_update(&s, R, 16);
+    sh_hash_update(&s, k->pk_seed, 16);
+    sh_hash_update(&s, k->sl_root, 16);
+    sh_hash_update(&s, pre, 2);
+    sh_hash_update(&s, ctx, ctxlen);
+    sh_hash_update(&s, k->sf_root, 16);
+    sh_hash_update(&s, msg, mlen);
+    sh_hash_final(&s, inner);
+    sh_hash_init(&s, k->alg);
+    sh_hash_update(&s, R, 16);
+    sh_hash_update(&s, k->pk_seed, 16);
+    sh_hash_update(&s, inner, 32);
+    sh_hash_update(&s, zero4, 4);
+    sh_hash_final(&s, digest);
 
     uint64_t tree = 0;
     for (int i = 17; i < 22; i++) tree = (tree << 8) | digest[i];
@@ -450,50 +457,52 @@ size_t shrincs_sign_sf(const shrincs_key_t *k, uint32_t ctr, const uint8_t *msg,
     uint8_t pre[2] = {0, (uint8_t) ctxlen};
     /* bound message B = 0 || len(ctx) || ctx || sl_root || msg */
     uint8_t R[16], inner[32], digest[32];
-    sh_sha256_t s;
+    sh_hash_t s;
     {
-        uint8_t key[64];
+        const size_t B = sh_hash_block(k->alg);
+        uint8_t key[136];
+        memset(key, 0, sizeof(key));
         memcpy(key, k->sk_prf, 16);
-        memset(key + 16, 0xFF, 48);
-        uint8_t pad[64], ih[32];
-        for (int i = 0; i < 64; i++) pad[i] = key[i] ^ 0x36;
-        sh_sha256_init(&s);
-        sh_sha256_update(&s, pad, 64);
-        sh_sha256_update(&s, k->pk_seed, 16);
-        sh_sha256_update(&s, leaf9, 9);
-        sh_sha256_update(&s, pre, 2);
-        sh_sha256_update(&s, ctx, ctxlen);
-        sh_sha256_update(&s, k->sl_root, 16);
-        sh_sha256_update(&s, msg, mlen);
-        sh_sha256_final(&s, ih);
-        for (int i = 0; i < 64; i++) pad[i] = key[i] ^ 0x5C;
-        sh_sha256_init(&s);
-        sh_sha256_update(&s, pad, 64);
-        sh_sha256_update(&s, ih, 32);
-        sh_sha256_final(&s, ih);
+        memset(key + 16, 0xFF, 48); /* 64-byte HMAC key sk_prf || 0xFF^48, zero-padded to the block */
+        uint8_t pad[136], ih[32];
+        for (size_t i = 0; i < B; i++) pad[i] = key[i] ^ 0x36;
+        sh_hash_init(&s, k->alg);
+        sh_hash_update(&s, pad, B);
+        sh_hash_update(&s, k->pk_seed, 16);
+        sh_hash_update(&s, leaf9, 9);
+        sh_hash_update(&s, pre, 2);
+        sh_hash_update(&s, ctx, ctxlen);
+        sh_hash_update(&s, k->sl_root, 16);
+        sh_hash_update(&s, msg, mlen);
+        sh_hash_final(&s, ih);
+        for (size_t i = 0; i < B; i++) pad[i] = key[i] ^ 0x5C;
+        sh_hash_init(&s, k->alg);
+        sh_hash_update(&s, pad, B);
+        sh_hash_update(&s, ih, 32);
+        sh_hash_final(&s, ih);
         memcpy(R, ih, 16);
         wipe(key, sizeof(key));
         wipe(pad, sizeof(pad));
         wipe(ih, sizeof(ih));
         wipe(&s, sizeof(s));
     }
-    /* H_msg_sf = SHA256(R || pk_seed || SHA256(R || pk_seed || sf_root || leaf9 || B) || leaf9) */
-    sh_sha256_init(&s);
-    sh_sha256_update(&s, R, 16);
-    sh_sha256_update(&s, k->pk_seed, 16);
-    sh_sha256_update(&s, k->sf_root, 16);
-    sh_sha256_update(&s, leaf9, 9);
-    sh_sha256_update(&s, pre, 2);
-    sh_sha256_update(&s, ctx, ctxlen);
-    sh_sha256_update(&s, k->sl_root, 16);
-    sh_sha256_update(&s, msg, mlen);
-    sh_sha256_final(&s, inner);
-    sh_sha256_init(&s);
-    sh_sha256_update(&s, R, 16);
-    sh_sha256_update(&s, k->pk_seed, 16);
-    sh_sha256_update(&s, inner, 32);
-    sh_sha256_update(&s, leaf9, 9);
-    sh_sha256_final(&s, digest);
+    /* H_msg_sf = H(R || pk_seed || SHA256(R || pk_seed || sf_root || leaf9 || B) || leaf9) */
+    sh_hash_init(&s, k->alg);
+    sh_hash_update(&s, R, 16);
+    sh_hash_update(&s, k->pk_seed, 16);
+    sh_hash_update(&s, k->sf_root, 16);
+    sh_hash_update(&s, leaf9, 9);
+    sh_hash_update(&s, pre, 2);
+    sh_hash_update(&s, ctx, ctxlen);
+    sh_hash_update(&s, k->sl_root, 16);
+    sh_hash_update(&s, msg, mlen);
+    sh_hash_final(&s, inner);
+    sh_hash_init(&s, k->alg);
+    sh_hash_update(&s, R, 16);
+    sh_hash_update(&s, k->pk_seed, 16);
+    sh_hash_update(&s, inner, 32);
+    sh_hash_update(&s, leaf9, 9);
+    sh_hash_final(&s, digest);
 
     /* WOTS+C grinding: smallest counter whose 32 nibbles sum to 240 */
     uint16_t idx[WC_CHAINS];
@@ -510,8 +519,8 @@ size_t shrincs_sign_sf(const shrincs_key_t *k, uint32_t ctr, const uint8_t *msg,
             blk[50] = (uint8_t) (counter >> 8);
             blk[51] = (uint8_t) counter;
             s = k->mid;
-            sh_sha256_update(&s, blk, 52);
-            sh_sha256_final(&s, hsh);
+            sh_hash_update(&s, blk, 52);
+            sh_hash_final(&s, hsh);
             tick();
             base_2b(hsh, 16, 4, WC_CHAINS, idx);
             unsigned sum = 0;

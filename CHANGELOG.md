@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0] - unreleased
+
+### Added
+
+- ETHSHRINCS (PQ `0x31`): SHRINCS with Keccak-256 in place of SHA-256, as
+  verified by `ZKNOX_ethshrincs.sol` (ZKNoxHQ/ethshrincs 0.3.0). Same core
+  (`src/crypto/shrincs`, hash chosen per key: portable Keccak-256 with a
+  copyable state), same paths, slots, rules and reviews as SHRINCS. Seed label
+  `ZKNOX-ETHSHRINCS`. A slot records its hash in a former padding byte (0 =
+  SHA-256 for every existing slot): the storage layout and version do not
+  change, existing SHRINCS keys are kept.
+
 ## [0.1.0] - unreleased
 
 ### Added

@@ -12,6 +12,7 @@ once, behind one on-device review. It is built on
 | Falcon-512 / 1024 | PQ `0x10` / `0x11` | ZKNOX-HW-FALCON, key cached in NVM per path |
 | HSS (LMS) | PQ `0x20` | stateful, random device key, ledger-hss core |
 | SHRINCS | PQ `0x30` | stateful with stateless fallback, shrincs-bip core |
+| ETHSHRINCS | PQ `0x31` | SHRINCS with Keccak-256 (EVM verifier ZKNOX_ethshrincs), same core |
 
 The wire protocol is in [doc/APDU.md](doc/APDU.md). Every signature is
 two-phase: a request opens the review, then `RUN` computes it and the host

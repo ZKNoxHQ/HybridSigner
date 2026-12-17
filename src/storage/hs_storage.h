@@ -54,7 +54,8 @@ typedef struct {
     uint32_t epoch;    /* random per slot, matched by the NVM mirror */
     uint8_t pk[48];
     uint8_t path_len;
-    uint8_t pad[3];
+    uint8_t alg; /* 0 SHA-256 (SHRINCS), 1 Keccak-256 (ETHSHRINCS); was padding, so 0 in older slots */
+    uint8_t pad[2];
     uint32_t path[MAX_BIP32_PATH];
 } shrincs_slot_t;
 #endif

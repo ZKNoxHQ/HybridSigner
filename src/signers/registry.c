@@ -28,6 +28,7 @@ static const hs_pq_signer_t *const PQ_SIGNERS[] = {
 #endif
 #ifdef HS_HAVE_SHRINCS
     &HS_SIGNER_SHRINCS,
+    &HS_SIGNER_ETHSHRINCS,
 #endif
 };
 
